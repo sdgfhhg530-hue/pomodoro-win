@@ -1,0 +1,1059 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🍅 像素番茄钟 | Pixel Pomodoro</title>
+
+<!--
+  引入 "Press Start 2P" 像素字体
+  这是 Google Fonts 提供的免费像素风格字体，模仿早期游戏机的点阵文字效果
+  如果 Google Fonts 加载失败，CSS 中会降级使用 monospace 等宽字体
+-->
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+
+<style>
+  /* ================================================================
+     CSS 变量 & 全局重置
+     ================================================================
+
+     这里定义了整个应用的"调色板"。
+     所有颜色通过 CSS 变量（--xxx）统一管理，方便后续换肤。
+     配色灵感来自经典 8-bit 游戏机（如 Game Boy、NES）的调色板：
+     - 深色背景模拟关灯后的游戏房
+     - 番茄红 (#e94560) 是主角色
+     - 霓虹绿 (#16c79a) 用于休息状态
+     - 金色 (#f0a500) 用于强调和标题
+
+     变量命名规则：
+     - 基础色：--tomato, --gold, --green, --blue
+     - 深色变体加 -dk 后缀（dark），用于边框和阴影
+     - --text 为主文字色，--text-dim 为次要文字色
+  ================================================================ */
+  *, *::before, *::after {
+    /* border-box: 让元素的宽高包含 padding 和 border，布局计算更直观 */
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  :root {
+    /* ===== 灵感来自参考图片的柔和渐变 UI ===== */
+    /* 图片上层是浅蓝色调 (#E5F3FE)，下层是浅粉色调 (#FFEBF4) */
+    /* 中间强调色为蓝灰 (#85B0E3) 和粉色 (#F2C2DA) */
+
+    --bg:        #E5F3FE;  /* 页面上层背景：非常淡的蓝，几乎白 */
+    --bg-card:   #FFFFFF;  /* 卡片背景：纯白，干净清爽 */
+    --tomato:    #FD8A8A;  /* 柔和番茄红：保留番茄本色但更柔和 */
+    --tomato-dk: #E87878;  /* 深番茄红：用于边框和阴影 */
+    --gold:      #F2A2C2;  /* 粉色：用于标题、暂停按钮、长休息 */
+    --gold-dk:   #D888A8;  /* 深粉色：用于阴影 */
+    --green:     #7EC8BC;  /* 柔和薄荷绿：用于休息模式、叶子 */
+    --green-dk:  #5DA89C;  /* 深薄荷绿：用于阴影 */
+    --blue:      #CDE0F5;  /* 浅蓝：用于按钮背景、边框 */
+    --blue-dk:   #A8C8E4;  /* 中浅蓝：用于外层边框 */
+    --text:      #4A5568;  /* 主文字色：深蓝灰，在浅色背景上清晰 */
+    --text-dim:  #8899AA;  /* 次要文字色：柔和灰蓝 */
+    --white:     #2D3D50;  /* 计时器数字色：深蓝灰，在白色卡片上醒目 */
+    --scanline-opacity: 0.015;  /* 扫描线更淡，适合浅色主题 */
+  }
+
+  /* ================================================================
+     HTML/BODY 基础布局
+     ================================================================
+     flex + align-items + justify-content 实现完美居中
+     overflow: hidden 防止页面出现滚动条
+     user-select: none 禁止文字选中（避免双击按钮时选中文字）
+  */
+  html, body {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'Courier New', monospace;  /* 基础字体：等宽字体，像素风 */
+    /* 模仿参考图片的渐变：上层浅蓝 → 中层淡紫 → 下层浅粉 */
+    background: linear-gradient(180deg, #E5F3FE 0%, #F2EDF8 35%, #FBEEF3 65%, #FFEBF4 100%);
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;  /* Safari/Chrome 也需要前缀版本 */
+  }
+
+  /* ================================================================
+     CRT 扫描线效果（body::before 伪元素）— 浅色主题使用白色条纹
+     ================================================================
+     使用 repeating-linear-gradient 创建水平条纹：
+     - 每 4px 一个循环：2px 透明 + 2px 半透明白色
+     - 模拟老式 CRT 显示器的扫描线纹理
+     - pointer-events: none 确保不影响鼠标点击
+     - z-index: 100 保证在所有内容之上
+     - position: fixed + inset: 0 覆盖整个视口
+  */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;  /* 等价于 top/right/bottom/left 全为 0 */
+    background: repeating-linear-gradient(
+      0deg,                                    /* 水平方向（0度 = 从上到下） */
+      transparent,                             /* 起始：完全透明 */
+      transparent 2px,                         /* 前 2px：透明 */
+      rgba(255,255,255,var(--scanline-opacity)) 2px,  /* 浅色主题：白色扫描线 */
+      rgba(255,255,255,var(--scanline-opacity)) 4px
+    );
+    pointer-events: none;
+    z-index: 100;
+  }
+
+  /* ================================================================
+     柔和边缘光晕（body::after 伪元素）— 浅色主题使用淡紫边缘
+     ================================================================
+     radial-gradient 从中心向四周渐变：
+     - 中心 60% 区域完全透明
+     - 边缘渐变为淡紫色半透明
+     - 轻微柔焦效果，替代原暗色主题的暗角
+  */
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: radial-gradient(
+      ellipse at center,       /* 椭圆形渐变，中心点在屏幕正中 */
+      transparent 60%,         /* 中央 60% 区域完全透出下方内容 */
+      rgba(180,160,180,0.15) 100%    /* 浅色主题：柔和淡紫边缘 */
+    );
+    pointer-events: none;
+    z-index: 99;
+  }
+
+  /* ================================================================
+     主容器 .app
+     ================================================================
+     像素边框的实现原理：多层 box-shadow 叠加
+     box-shadow 可以写多个值，用逗号分隔，先写的在上层
+
+     这里的 4 层阴影：
+     1. 0 0 0 4px var(--blue-dk)    → 最内层，浅蓝灰边框
+     2. 0 0 0 8px var(--bg-card)    → 中间层，白色间隔
+     3. 0 0 0 12px var(--blue)      → 外层，浅蓝装饰边
+     4. 0 8px 32px rgba(0,0,0,0.08) → 最外层，柔和投影（浅色主题用淡阴影）
+  */
+  .app {
+    position: relative;
+    z-index: 1;  /* 确保卡片在扫描线和暗角之上 */
+    width: 420px;
+    max-width: 95vw;  /* 小屏幕上不会撑出视口 */
+    padding: 32px 28px;
+    background: var(--bg-card);
+    border: 4px solid var(--blue);  /* 最内层实线边框 */
+    box-shadow:
+      0 0 0 4px var(--blue-dk),           /* 第1层：中浅蓝扩散 */
+      0 0 0 8px var(--bg-card),           /* 第2层：白色间隔层 */
+      0 0 0 12px var(--blue),             /* 第3层：浅蓝装饰外框 */
+      0 8px 32px rgba(0,0,0,0.08);       /* 第4层：柔和投影 */
+    /* flex 列布局，子元素垂直排列、水平居中 */
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;  /* 子元素之间的间距 */
+    /* 像素化渲染：让缩放时保持锯齿边缘，增强复古感 */
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+
+  /* ================================================================
+     标题 .title
+     ================================================================
+     使用像素字体 Press Start 2P
+     text-shadow 偏移不模糊，产生像素风格的"投影文字"效果：
+     - 3px 3px 0 深蓝色 → 右下角像素阴影
+     - -1px -1px 0 半透明黑 → 左上角微弱暗影增加立体感
+  */
+  .title {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 14px;
+    color: #85B0E3;  /* 使用参考图片的主蓝色调 */
+    text-align: center;
+    letter-spacing: 2px;  /* 字间距：像素游戏标题通常字母间距较大 */
+    text-shadow:
+      3px 3px 0 #5C8AB8,
+      -1px -1px 0 rgba(0,0,0,0.06);
+  }
+
+  /* ================================================================
+     番茄图标 .tomato-icon（纯 CSS 像素风绘制）
+     ================================================================
+     整个番茄由 3 个 div 拼成：
+     - .tomato-leaf  → 绿色叶子（顶部）
+     - .tomato-body  → 红色圆形果实（主体）
+     - .tomato-shine → 白色高光点（让果实有光泽感）
+
+     使用 CSS animation 做上下弹跳动画。
+     当计时器暂停时（.app.paused），动画也暂停。
+     animation-play-state: paused 是关键属性。
+  */
+  .tomato-icon {
+    position: relative;
+    width: 60px;
+    height: 54px;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    /* 弹跳动画：2秒一个周期，ease-in-out 缓入缓出，无限循环 */
+    animation: tomato-bounce 2s ease-in-out infinite;
+  }
+
+  /* 弹跳关键帧：0%和100%在原位，50%时向上偏移6px */
+  @keyframes tomato-bounce {
+    0%, 100% { transform: translateY(0); }
+    50%      { transform: translateY(-6px); }
+  }
+
+  /* 暂停状态下冻结番茄动画 */
+  .app.paused .tomato-icon { animation-play-state: paused; }
+
+  /* 番茄果实：绝对定位的红色椭圆 */
+  .tomato-body {
+    position: absolute;
+    width: 48px;
+    height: 42px;
+    background: var(--tomato);
+    border-radius: 50%;  /* 正圆/椭圆 */
+    top: 6px;
+    left: 6px;
+    box-shadow:
+      0 0 0 2px var(--tomato-dk),              /* 像素描边 */
+      0 0 0 4px rgba(0,0,0,0.3),              /* 外层暗边 */
+      inset 4px -4px 8px rgba(0,0,0,0.3),     /* 内阴影：右下暗部（立体感） */
+      inset -4px 4px 12px rgba(255,255,255,0.15); /* 内阴影：左上亮部（高光） */
+  }
+
+  /* 番茄叶子：顶部绿色椭圆 */
+  .tomato-leaf {
+    position: absolute;
+    width: 18px;
+    height: 14px;
+    background: var(--green);
+    border-radius: 50% 50% 10% 10%;  /* 上半圆、下半略平，模拟叶子形状 */
+    top: 0;
+    left: 21px;
+    box-shadow:
+      0 0 0 2px var(--green-dk),
+      0 0 0 4px rgba(0,0,0,0.2);
+  }
+
+  /* 高光点：白色小椭圆，让番茄看起来有光泽 */
+  .tomato-shine {
+    position: absolute;
+    width: 10px;
+    height: 8px;
+    background: rgba(255,255,255,0.4);
+    border-radius: 50%;
+    top: 14px;
+    left: 14px;
+  }
+
+  /* ================================================================
+     计时器数字显示 .timer-display
+     ================================================================
+     最大的视觉焦点。
+     text-shadow 做了两层：
+     - 第一层 4px 偏移 + 黑色半透明 → 像素投影
+     - 第二层 0 偏移 + 红色辉光 → 霓虹发光效果
+     filter: drop-shadow 再叠加一层黑色投影，增强像素锯齿感
+     letter-spacing: 6px → 数字之间保持间距，方便阅读
+  */
+  .timer-display {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 56px;
+    color: var(--white);
+    text-shadow:
+      3px 3px 0 rgba(0,0,0,0.08),       /* 右下角浅色像素阴影 */
+      0 0 20px rgba(133,176,227,0.3);    /* 蓝调辉光（呼应图片主色 #85B0E3） */
+    letter-spacing: 6px;
+    line-height: 1;
+    padding: 8px 0;
+    filter: drop-shadow(2px 2px 0px rgba(0,0,0,0.06));  /* 浅色硬边投影 */
+  }
+
+  /* ================================================================
+     倒计时警告状态 .timer-display.warning
+     ================================================================
+     当剩余时间 ≤ 60 秒且处于工作模式时触发。
+     文字变为番茄红，并启用闪烁动画。
+     steps(2) 是关键：让动画分两步跳变（而不是平滑过渡），
+     产生"啪-啪"的像素闪烁效果，而非渐隐渐现。
+  */
+  .timer-display.warning {
+    color: var(--tomato);
+    animation: blink-warning 0.5s steps(2) infinite;  /* 0.5秒一个周期，step跳变 */
+    text-shadow:
+      3px 3px 0 rgba(0,0,0,0.08),
+      0 0 30px rgba(253,138,138,0.5);  /* 柔和番茄红辉光 */
+  }
+
+  @keyframes blink-warning {
+    0%, 100% { opacity: 1; }    /* 可见 */
+    50%      { opacity: 0.4; }  /* 半透明 */
+  }
+
+  /* ================================================================
+     模式标签 .mode-label
+     ================================================================
+     显示当前是"工作"还是"休息"。
+     通过 class 切换颜色：
+     - .work  → 番茄红色边框+文字
+     - .break → 绿色边框+文字
+     - .long  → 金色边框+文字
+     box-shadow: 4px 4px 0 产生像素风格的"硬阴影"
+  */
+  .mode-label {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 10px;
+    padding: 8px 16px;
+    letter-spacing: 2px;
+    color: var(--text);
+    background: var(--blue);
+    border: 3px solid;
+    box-shadow: 3px 3px 0 rgba(0,0,0,0.08);  /* 浅色主题：轻柔阴影 */
+    transition: border-color 0.2s, color 0.2s;
+  }
+
+  .mode-label.work  { border-color: var(--tomato); color: var(--tomato); }
+  .mode-label.break { border-color: var(--green);  color: var(--green); }
+  .mode-label.long  { border-color: var(--gold);   color: var(--gold); }
+
+  /* ================================================================
+     进度条 .progress-bar（像素块风格）
+     ================================================================
+     整个进度条由 25 个等宽的 .progress-block 方块组成（由 JS 动态生成）。
+     flex 布局让它们平分宽度，gap: 3px 产生像素间隔。
+
+     核心思路：
+     - 已过时间比例 = elapsed / totalTime
+     - 填充方块数 = 比例 × 25（四舍五入）
+     - 给前 N 个方块移除 .empty 类 → 它们显示出番茄红背景
+     - 剩余方块保留 .empty 类 → 透明背景，看起来是空的
+
+     transition: background 0.15s steps(1)
+     → steps(1) 让颜色瞬间切换（无渐变），符合像素美学
+  */
+  .progress-wrap {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .progress-bar {
+    width: 100%;
+    height: 18px;
+    display: flex;
+    gap: 3px;
+    background: #E8F0F8;  /* 进度条底槽：浅蓝灰 */
+    border: 2px solid var(--blue);
+    padding: 3px;
+  }
+
+  .progress-block {
+    flex: 1;  /* 每个方块平分宽度 */
+    height: 100%;
+    background: var(--tomato);
+    border: 1px solid var(--tomato-dk);
+    transition: background 0.15s steps(1);  /* steps(1) = 瞬间切换，无过渡 */
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+
+  /* 未填充的方块：完全透明，只占位 */
+  .progress-block.empty {
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .progress-text {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 8px;
+    color: var(--text-dim);
+  }
+
+  /* ================================================================
+     按钮样式
+     ================================================================
+     像素风按钮的核心技巧：
+     1. box-shadow 偏移不模糊 → 产生像素"厚度感"
+     2. :active 时 translate(3px, 3px) + 去掉 box-shadow → 按下效果
+        按钮向右下移动，同时阴影消失，视觉上像是"被按进去了"
+     3. :hover:not(:active) → hover 时变色，但按下时不触发 hover 样式
+        避免按下时出现双重效果
+
+     三种按钮颜色：
+     - .btn-start  → 番茄红（主要操作：开始）
+     - .btn-pause  → 金色（暂停状态）
+     - .btn-reset  → 灰色（重置，次要操作）
+  */
+  .btn-row {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .btn {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 10px;
+    padding: 10px 18px;
+    border: 3px solid;
+    cursor: pointer;
+    letter-spacing: 1px;
+    color: var(--text);
+    background: var(--blue);
+    position: relative;
+    transition: none;  /* 像素风不要过渡动画 */
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+
+  /* 按下效果：向右下移动3px，同时隐藏阴影 → 按钮"沉下去" */
+  .btn:active {
+    transform: translate(3px, 3px);
+    box-shadow: none !important;
+  }
+
+  /* 键盘焦点指示：粉色虚线框，方便无障碍访问 */
+  .btn:focus-visible {
+    outline: 2px dashed var(--gold);
+    outline-offset: 4px;
+  }
+
+  /* 开始按钮（柔和番茄红主题） */
+  .btn-start {
+    border-color: var(--tomato);
+    box-shadow: 3px 3px 0 var(--tomato-dk);  /* 像素厚度 */
+    color: var(--tomato);
+  }
+
+  /* hover 时填充背景色，文字变白 → 反色效果（box-shadow 继承自 .btn-start，无需重复声明） */
+  .btn-start:hover:not(:active) {
+    background: var(--tomato);
+    color: #FFFFFF;
+  }
+
+  /* 暂停按钮（粉色主题），结构与 btn-start 相同 */
+  .btn-pause {
+    border-color: var(--gold);
+    box-shadow: 3px 3px 0 var(--gold-dk);
+    color: var(--gold);
+  }
+
+  .btn-pause:hover:not(:active) {
+    background: var(--gold);
+    color: #FFFFFF;
+  }
+
+  /* 重置按钮（柔和灰蓝主题） */
+  .btn-reset {
+    border-color: var(--text-dim);
+    box-shadow: 3px 3px 0 #B0C0D0;
+    color: var(--text-dim);
+  }
+
+  .btn-reset:hover:not(:active) {
+    background: var(--text-dim);
+    color: #FFFFFF;
+  }
+
+  /* ================================================================
+     会话计数器 .session-counter
+     ================================================================
+     显示今日完成的番茄数量。
+     包含 4 个番茄圆点 + 数字：
+     - 4 个圆点代表当前轮次（每 4 个工作周期后进入长休息）
+     - 已完成的显示为红色实心，未完成的显示为空心
+     - 数字是所有轮次累计完成的总数
+  */
+  .session-counter {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: 'Press Start 2P', monospace;
+    font-size: 10px;
+    color: var(--text-dim);
+  }
+
+  .tomato-dots {
+    display: flex;
+    gap: 6px;
+  }
+
+  .tomato-dot {
+    width: 14px;
+    height: 14px;
+    background: var(--tomato);
+    border: 2px solid var(--tomato-dk);
+    box-shadow: 2px 2px 0 rgba(0,0,0,0.08);  /* 像素投影 */
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    transition: background 0.2s;
+  }
+
+  /* 空心圆点：透明背景 + 蓝色边框 */
+  .tomato-dot.empty {
+    background: transparent;
+    border-color: var(--blue);
+  }
+
+  /* 已完成圆点：番茄红实心（颜色继承自 .tomato-dot 的 background: var(--tomato)） */
+  .tomato-dot.completed {
+    /* background 继承自 .tomato-dot，此处只做标记用途 */
+  }
+
+  /* ================================================================
+     键盘快捷键提示 .key-hints
+     ================================================================
+     底部的小提示文字 + 键盘徽章。
+     徽章 .key-badge 用像素边框 + box-shadow 模拟实体按键外观。
+  */
+  .key-hints {
+    display: flex;
+    gap: 16px;
+    font-family: 'Press Start 2P', monospace;
+    font-size: 7px;
+    color: var(--text-dim);
+  }
+
+  .key-hint {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .key-badge {
+    display: inline-block;
+    padding: 2px 6px;
+    border: 2px solid var(--text-dim);
+    color: var(--gold);
+    font-size: 7px;
+    box-shadow: 2px 2px 0 rgba(0,0,0,0.08);  /* 模拟按键凸起 */
+  }
+
+  /* ================================================================
+     响应式适配（手机/窄屏）
+     ================================================================
+     当屏幕宽度 ≤ 460px 时：
+     - 卡片宽度撑满
+     - 计时器字体缩小（56px → 40px）
+     - 按钮和标签也等比缩小
+     - 间距收紧
+  */
+  @media (max-width: 460px) {
+    .app {
+      width: 100%;
+      padding: 24px 16px;
+      gap: 16px;
+    }
+    .timer-display {
+      font-size: 40px;
+      letter-spacing: 4px;
+    }
+    .title { font-size: 11px; }
+    .btn   { font-size: 8px; padding: 8px 12px; }
+    .mode-label { font-size: 8px; }
+    .btn-row { gap: 8px; }
+  }
+</style>
+</head>
+<body>
+
+<!--
+  ================================================================
+  HTML 结构
+  ================================================================
+  整个应用是一个垂直排列的卡片（.app），从上到下依次是：
+  1. 标题          → "POMODORO TIMER"
+  2. 番茄图标      → 纯 CSS 绘制的像素风番茄 + 弹跳动画
+  3. 模式标签      → 显示"工 作" / "休 息" / "长休息"
+  4. 计时器数字    → 核心：MM:SS 格式的倒计时
+  5. 像素进度条    → 25 格方块组成的进度指示器
+  6. 按钮行        → 开始/暂停 + 重置
+  7. 会话计数器    → 4 个番茄圆点 + 累计数字
+  8. 快捷键提示    → SPACE 和 R 的小徽章提示
+  ================================================================
+-->
+<div class="app" id="app">
+
+  <!-- 1. 标题：像素文字，蓝色调呼应参考图片主色 -->
+  <div class="title">POMODORO<br>TIMER</div>
+
+  <!-- 2. 番茄图标：由叶子(.tomato-leaf) + 果实(.tomato-body) + 高光(.tomato-shine) 三层构成 -->
+  <div class="tomato-icon">
+    <div class="tomato-leaf"></div>
+    <div class="tomato-body"></div>
+    <div class="tomato-shine"></div>
+  </div>
+
+  <!-- 3. 模式标签：初始为"工 作"，JS 会动态修改内容和 class -->
+  <div class="mode-label work" id="modeLabel">工 作</div>
+
+  <!-- 4. 计时器：初始显示 25:00（25分钟工作），JS 每秒更新 -->
+  <div class="timer-display" id="timerDisplay">25:00</div>
+
+  <!-- 5. 进度条容器 -->
+  <div class="progress-wrap">
+    <!-- 进度方块由 JS 动态生成并插入此处 -->
+    <div class="progress-bar" id="progressBar"></div>
+    <!-- 进度文字：显示 "已过分钟 / 总分钟 min" -->
+    <div class="progress-text" id="progressText">0 / 25 min</div>
+  </div>
+
+  <!-- 6. 按钮行 -->
+  <div class="btn-row">
+    <!--
+      开始/暂停按钮：
+      - 初始为 .btn-start（番茄红色），文字显示"▶ 开始"
+      - 运行中切换为 .btn-pause（金色），文字显示"⏸ 暂停"
+      - 通过切换 class 和 textContent 实现状态变化
+    -->
+    <button class="btn btn-start" id="btnStart" title="开始 / 暂停 (Space)">▶ 开始</button>
+
+    <!--
+      重置按钮：
+      - 始终为灰色 .btn-reset
+      - 点击后恢复当前模式的完整时长，停止计时
+    -->
+    <button class="btn btn-reset" id="btnReset" title="重置 (R)">↺ 重置</button>
+  </div>
+
+  <!-- 7. 会话计数器 -->
+  <div class="session-counter">
+    <span>今日 🍅</span>
+    <!-- 4 个圆点代表当前轮次进度（4个工作 → 1个长休息） -->
+    <div class="tomato-dots" id="tomatoDots">
+      <div class="tomato-dot empty"></div>
+      <div class="tomato-dot empty"></div>
+      <div class="tomato-dot empty"></div>
+      <div class="tomato-dot empty"></div>
+    </div>
+    <!-- 累计总番茄数 -->
+    <span id="sessionCount">0</span>
+  </div>
+
+  <!-- 8. 快捷键提示 -->
+  <div class="key-hints">
+    <span class="key-hint"><span class="key-badge">SPACE</span> 开始/暂停</span>
+    <span class="key-hint"><span class="key-badge">R</span> 重置</span>
+  </div>
+</div>
+
+<script>
+// ====================================================================
+// 整个 JS 逻辑直接放在 <script> 标签中（script 标签本身提供作用域隔离，
+// 不需要额外的 IIFE 包装）。
+// 'use strict' 启用严格模式，捕获常见编码错误。
+// ====================================================================
+'use strict';
+
+// ================================================================
+// 第一部分：常量定义
+// ================================================================
+
+var WORK_MINUTES        = 25;  // 每个工作阶段的分钟数（标准番茄钟 = 25分钟）
+var SHORT_BREAK_MINUTES = 5;   // 短休息的分钟数
+var LONG_BREAK_MINUTES  = 15;  // 长休息的分钟数（每完成4个番茄后触发）
+var SESSIONS_BEFORE_LONG = 4;  // 多少个工作周期后进入长休息
+var PROGRESS_BLOCKS     = 25;  // 进度条由多少个方块组成（与分钟数一致，每格≈1分钟）
+
+// 三种模式的枚举常量
+var MODE = {
+  WORK:        'work',
+  SHORT_BREAK: 'shortBreak',
+  LONG_BREAK:  'longBreak',
+};
+
+// 每种模式的详细配置（包含通知文案，统一管理所有模式相关属性）
+var MODE_CONFIG = {};
+MODE_CONFIG[MODE.WORK]        = {
+  minutes: WORK_MINUTES,
+  label: '工 作',
+  cssClass: 'work',
+  emoji: '⚡',
+  notifyTitle: '🍅 时间到！',
+  notifyBody: '休息一下吧~'
+};
+MODE_CONFIG[MODE.SHORT_BREAK] = {
+  minutes: SHORT_BREAK_MINUTES,
+  label: '休 息',
+  cssClass: 'break',
+  emoji: '☕',
+  notifyTitle: '🔔 休息结束！',
+  notifyBody: '该开始专注工作了，加油！'
+};
+MODE_CONFIG[MODE.LONG_BREAK]  = {
+  minutes: LONG_BREAK_MINUTES,
+  label: '长休息',
+  cssClass: 'long',
+  emoji: '🌟',
+  notifyTitle: '🔔 长休息结束！',
+  notifyBody: '新一轮开始，加油！'
+};
+
+// ================================================================
+// 第二部分：DOM 元素引用（一次性缓存，避免重复查询）
+// ================================================================
+
+var appEl          = document.getElementById('app');
+var timerDisplayEl = document.getElementById('timerDisplay');
+var modeLabelEl    = document.getElementById('modeLabel');
+var btnStartEl     = document.getElementById('btnStart');
+var btnResetEl     = document.getElementById('btnReset');
+var progressBarEl  = document.getElementById('progressBar');
+var progressTextEl = document.getElementById('progressText');
+var tomatoDotsEl   = document.getElementById('tomatoDots');
+var sessionCountEl = document.getElementById('sessionCount');
+
+// ================================================================
+// 第三部分：应用状态（State）— 单一数据源
+// ================================================================
+
+var mode               = MODE.WORK;
+var timeLeft           = WORK_MINUTES * 60;    // 剩余秒数
+var isRunning          = false;
+var sessions           = 0;                    // 今日累计完成的番茄总数
+var workSessionsInRound = 0;                   // 当前轮次已完成的工作数（到达4后触发长休息）
+var timerId            = null;                 // setInterval ID
+var audioCtx           = null;                 // AudioContext（延迟初始化）
+var _lastFilledBlocks  = -1;                   // 进度条缓存：上次填充的方块数（避免每秒重复渲染）
+
+// ================================================================
+// 第四部分：派生状态（Derived State）— 不存储，用函数计算
+// ================================================================
+
+/**
+ * getModeConfig - 获取当前模式的配置对象
+ * 替代多处重复的 MODE_CONFIG[mode] 访问
+ */
+function getModeConfig() {
+  return MODE_CONFIG[mode];
+}
+
+/**
+ * getTotalTime - 获取当前模式的总秒数
+ * 从 mode 派生，不单独存储（消除 totalTime 变量及其 3 处手动同步点）
+ */
+function getTotalTime() {
+  return getModeConfig().minutes * 60;
+}
+
+// ================================================================
+// 第五部分：初始化
+// ================================================================
+
+function init() {
+  // 首次加载时请求通知权限（而非每次 startTimer 时检查）
+  if (Notification.permission === 'default') {
+    Notification.requestPermission();
+  }
+
+  buildProgressBlocks();
+  updateDisplay();
+  bindEvents();
+}
+
+function buildProgressBlocks() {
+  progressBarEl.innerHTML = '';
+  for (var i = 0; i < PROGRESS_BLOCKS; i++) {
+    var block = document.createElement('div');
+    block.className = 'progress-block empty';
+    // dataset.index 仅用于调试，生产环境可省略，此处保留以便开发者排查
+    progressBarEl.appendChild(block);
+  }
+}
+
+// ================================================================
+// 第六部分：事件绑定
+// ================================================================
+
+function bindEvents() {
+  btnStartEl.addEventListener('click', toggleTimer);
+  btnResetEl.addEventListener('click', resetTimer);
+  document.addEventListener('keydown', handleKeydown);
+}
+
+function handleKeydown(e) {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+
+  if (e.code === 'Space') {
+    e.preventDefault();
+    toggleTimer();
+  } else if (e.code === 'KeyR') {
+    e.preventDefault();
+    resetTimer();
+  }
+}
+
+// ================================================================
+// 第七部分：计时器核心逻辑
+// ================================================================
+// 使用"目标结束时间"模式替代手动的 tick 计数 + 漂移校正：
+// 每次 tick 直接从当前时间与目标结束时间的差值计算剩余秒数，
+// 天然免疫 setInterval 的抖动、后台节流、事件循环延迟。
+
+function toggleTimer() {
+  if (isRunning) {
+    pauseTimer();
+  } else {
+    startTimer();
+  }
+}
+
+function startTimer() {
+  if (isRunning) return;
+
+  isRunning = true;
+  appEl.classList.remove('paused');
+
+  // 计算目标结束时间（绝对时间戳，毫秒）
+  var endTime = Date.now() + timeLeft * 1000;
+
+  timerId = setInterval(function() {
+    // 从绝对目标时间反算剩余秒数（天然漂移免疫）
+    var remaining = Math.max(0, Math.round((endTime - Date.now()) / 1000));
+
+    if (remaining !== timeLeft) {
+      timeLeft = remaining;
+      updateDisplay();
+    }
+
+    if (timeLeft <= 0) {
+      clearInterval(timerId);
+      timerId = null;
+      onTimerComplete();
+    }
+  }, 200);  // 200ms 轮询，兼顾精度与性能（比 1000ms 更流畅的秒切换体验）
+}
+
+/**
+ * pauseTimer - 暂停计时器（纯状态操作，不触发渲染）
+ *
+ * 设计原则：pauseTimer 只负责停止时钟和更新状态，
+ * DOM 渲染统一由 updateDisplay() 负责。
+ * 调用者根据需要自行调用 updateDisplay()。
+ */
+function pauseTimer() {
+  if (!isRunning) return;
+
+  isRunning = false;
+  if (timerId) {
+    clearInterval(timerId);
+    timerId = null;
+  }
+  appEl.classList.add('paused');
+}
+
+function resetTimer() {
+  pauseTimer();
+  timeLeft = getTotalTime();
+  _lastFilledBlocks = -1;  // 重置进度条缓存
+  updateDisplay();
+}
+
+function onTimerComplete() {
+  // 直接操作状态（不通过 pauseTimer，避免多余的中间渲染）
+  isRunning = false;
+  if (timerId) { clearInterval(timerId); timerId = null; }
+  appEl.classList.add('paused');
+
+  if (mode === MODE.WORK) {
+    sessions++;
+    workSessionsInRound++;
+    renderSessionDots();  // 仅在数据实际变化时更新圆点
+  }
+
+  playAlarm();
+  showNotification();
+  switchMode();
+  _lastFilledBlocks = -1;  // 切换模式后重置进度条缓存
+  updateDisplay();         // 一次渲染，展示最终状态
+}
+
+function switchMode() {
+  if (mode === MODE.WORK) {
+    if (workSessionsInRound >= SESSIONS_BEFORE_LONG) {
+      mode = MODE.LONG_BREAK;
+      workSessionsInRound = 0;
+      renderSessionDots();  // 重置圆点
+    } else {
+      mode = MODE.SHORT_BREAK;
+    }
+  } else {
+    mode = MODE.WORK;
+  }
+
+  timeLeft = getTotalTime();
+  // 注意：不再在此处操作 modeLabelEl DOM，统一交给 updateDisplay()
+}
+
+// ================================================================
+// 第八部分：UI 渲染（Display）— 唯一渲染入口
+// ================================================================
+
+/**
+ * updateDisplay - 根据当前状态刷新全部 UI
+ *
+ * 这是唯一负责 DOM 渲染的函数。所有状态变更最终都通过它反映到界面上。
+ * 更新内容：计时器数字、模式标签、进度条、番茄圆点、按钮状态、警告闪烁
+ */
+function updateDisplay() {
+  // ---- 1. 计时器数字 ----
+  var mins = Math.floor(timeLeft / 60);
+  var secs = timeLeft % 60;
+  timerDisplayEl.textContent =
+    String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
+
+  // ---- 2. 倒计时警告 ----
+  if (isRunning && timeLeft <= 60 && mode === MODE.WORK) {
+    timerDisplayEl.classList.add('warning');
+  } else {
+    timerDisplayEl.classList.remove('warning');
+  }
+
+  // ---- 3. 模式标签（统一在此渲染，switchMode 不再操作 DOM） ----
+  var cfg = getModeConfig();
+  modeLabelEl.textContent = cfg.label;
+  modeLabelEl.className = 'mode-label ' + cfg.cssClass;
+
+  // ---- 4. 进度条（带缓存：仅在填充块数变化时更新 DOM） ----
+  updateProgressBar();
+
+  // ---- 5. 按钮状态（唯一渲染点：startTimer/pauseTimer 不再直接操作按钮） ----
+  if (isRunning) {
+    btnStartEl.textContent = '⏸ 暂停';
+    btnStartEl.className = 'btn btn-pause';
+  } else {
+    btnStartEl.textContent = '▶ 开始';
+    btnStartEl.className = 'btn btn-start';
+  }
+}
+
+/**
+ * updateProgressBar - 更新像素进度条（带缓存优化）
+ *
+ * 优化：进度条在分钟边界才变化，每秒刷新 25 个方块是浪费。
+ * 用 _lastFilledBlocks 缓存上次的填充数，仅在变化时更新 DOM。
+ */
+function updateProgressBar() {
+  var elapsed = getTotalTime() - timeLeft;
+  var total = getTotalTime();
+  var fraction = total > 0 ? elapsed / total : 0;
+  var filledBlocks = Math.round(fraction * PROGRESS_BLOCKS);
+
+  // 缓存守卫：填充块数没变化就跳过 DOM 操作
+  if (filledBlocks === _lastFilledBlocks) return;
+  _lastFilledBlocks = filledBlocks;
+
+  var blocks = progressBarEl.children;
+  for (var i = 0; i < PROGRESS_BLOCKS; i++) {
+    if (i < filledBlocks) {
+      blocks[i].classList.remove('empty');
+    } else {
+      blocks[i].classList.add('empty');
+    }
+  }
+
+  var elapsedMin = Math.floor(elapsed / 60);
+  var totalMin   = Math.floor(total / 60);
+  progressTextEl.textContent = elapsedMin + ' / ' + totalMin + ' min';
+}
+
+/**
+ * renderSessionDots - 渲染当前轮次的番茄圆点
+ *
+ * 仅在番茄数量实际变化时调用（onTimerComplete / switchMode），
+ * 不再每秒从 updateDisplay 中调用。
+ */
+function renderSessionDots() {
+  var dots = tomatoDotsEl.children;
+  for (var i = 0; i < SESSIONS_BEFORE_LONG; i++) {
+    var dot = dots[i];
+    dot.classList.remove('empty', 'completed');
+    if (i < workSessionsInRound) {
+      dot.classList.add('completed');
+    } else {
+      dot.classList.add('empty');
+    }
+  }
+  sessionCountEl.textContent = sessions;
+}
+
+// ================================================================
+// 第九部分：桌面通知（Notification API）
+// ================================================================
+
+function showNotification() {
+  if (Notification.permission !== 'granted') return;
+
+  var cfg = getModeConfig();
+
+  // 注意：此时 mode 已经 switchMode()，当前 mode 是"接下来的阶段"。
+  // 所以用"接下来阶段的 notifyTitle/Body"来提醒用户。
+  // 例如：刚结束工作、切换到短休息 → 用短休息配置的通知文案（"时间到！休息吧"）
+  try {
+    new Notification(cfg.notifyTitle, { body: cfg.notifyBody, icon: '🍅' });
+  } catch (e) {
+    // 旧浏览器降级
+  }
+}
+
+// ================================================================
+// 第十部分：8-Bit 音效（Web Audio API）
+// ================================================================
+
+function getAudioContext() {
+  if (!audioCtx) {
+    var Ctx = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new Ctx();
+  }
+  return audioCtx;
+}
+
+function playAlarm() {
+  try {
+    var ctx = getAudioContext();
+
+    // C5 → E5 → G5 → C6 上行分解和弦（经典"任务完成"提示音）
+    var notes = [
+      { freq: 523.25, start: 0,     duration: 0.12 },
+      { freq: 659.25, start: 0.12,  duration: 0.12 },
+      { freq: 783.99, start: 0.24,  duration: 0.12 },
+      { freq: 1046.5, start: 0.36,  duration: 0.25 },
+    ];
+
+    notes.forEach(function(note) {
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(note.freq, ctx.currentTime + note.start);
+
+      // ADSR 音量包络
+      gain.gain.setValueAtTime(0, ctx.currentTime + note.start);
+      gain.gain.linearRampToValueAtTime(0.15, ctx.currentTime + note.start + 0.01);
+      gain.gain.linearRampToValueAtTime(0.08, ctx.currentTime + note.start + note.duration * 0.7);
+      gain.gain.setValueAtTime(0, ctx.currentTime + note.start + note.duration);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + note.start);
+      osc.stop(ctx.currentTime + note.start + note.duration + 0.01);
+    });
+  } catch (e) {
+    // 音频不可用时静默降级
+  }
+}
+
+// ================================================================
+// 启动应用
+// ================================================================
+init();
+</script>
+</body>
+</html>
